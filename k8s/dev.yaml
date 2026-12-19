@@ -1,0 +1,29 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: rover}
+spec:
+  replicas: 2
+  minReadySeconds: 3
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: {maxSurge: 1, maxUnavailable: 0}
+  selector:
+    matchLabels: {app: rover}
+  template:
+    metadata:
+      labels: {app: rover}
+    spec:
+      containers:
+        - name: rover
+          image: rover:baseline
+          imagePullPolicy: Never
+          readinessProbe:
+            httpGet: {path: /health, port: 8080}
+            periodSeconds: 2
+---
+apiVersion: v1
+kind: Service
+metadata: {name: rover}
+spec:
+  selector: {app: rover}
+  ports: [{port: 80, targetPort: 8080}]

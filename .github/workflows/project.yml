@@ -1,0 +1,107 @@
+name: Laboratory 18 Rover
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+  packages: write
+  id-token: write
+jobs:
+  project:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Build
+        run: |
+          mkdir -p build results
+          python -m zipapp app -o build/rover.pyz
+          echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}:$GITHUB_SHA" >> "$GITHUB_ENV"
+          pip install ruff==0.11.12 bandit==1.8.3 pytest==8.3.5 coverage==7.8.2
+      - name: Lint and format
+        run: |
+          ruff check app tests sim
+          ruff format --check app tests sim
+      - name: SAST
+        run: bandit -r app sim/controllers -lll -f txt | tee results/bandit.txt
+        shell: bash
+      - name: Unit tests
+        env:
+          PYTHONPATH: app
+        run: coverage run --source=app -m pytest -q --junitxml=results/junit.xml
+      - name: Coverage
+        run: |
+          coverage xml -o results/coverage.xml
+          coverage report -m --fail-under=80
+      - name: Docker build
+        run: |
+          docker build --build-arg VERSION=baseline -t rover:baseline .
+          docker build --build-arg VERSION="$GITHUB_SHA" -t "$IMAGE" .
+      - name: SCA
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: ${{ env.IMAGE }}
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+          format: table
+          output: results/trivy.txt
+      - name: Show SCA report
+        if: always()
+        run: if [ -f results/trivy.txt ]; then cat results/trivy.txt; fi
+      - name: Webots SITL
+        shell: bash
+        run: |
+          docker build -f sim/Dockerfile -t rover-sitl .
+          timeout 150s docker run --init --rm -v "$PWD/results:/results" \
+            rover-sitl 2>&1 | tee results/webots.log
+          python -c 'import json; d=json.load(open("results/sitl.json")); print(d); exit(0 if d["ok"] else 1)'
+          docker image rm rover-sitl
+      - name: Docker push
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$IMAGE"
+          docker logout ghcr.io
+      - uses: helm/kind-action@v1.15.1
+        with:
+          cluster_name: lab18
+      - name: Deploy dev
+        run: |
+          kind load docker-image rover:baseline "$IMAGE" --name lab18
+          kubectl create namespace dev
+          kubectl -n dev apply -f k8s/dev.yaml
+          kubectl -n dev rollout status deployment/rover --timeout=120s
+      - name: Smoke test
+        run: bash scripts/smoke.sh baseline
+      - name: Rolling update
+        run: |
+          kubectl -n dev set image deployment/rover rover="$IMAGE"
+          kubectl -n dev rollout status deployment/rover --timeout=120s
+          kubectl -n dev get pods -o wide | tee results/pods.txt
+          bash scripts/smoke.sh "$GITHUB_SHA"
+      - uses: sigstore/cosign-installer@v4.1.0
+      - name: OTA sign and verify
+        run: |
+          cp build/rover.pyz results/
+          cd results
+          cosign sign-blob --yes --bundle rover.sigstore.json rover.pyz
+          cosign verify-blob --bundle rover.sigstore.json \
+            --certificate-identity="$GITHUB_SERVER_URL/$GITHUB_WORKFLOW_REF" \
+            --certificate-oidc-issuer=https://token.actions.githubusercontent.com \
+            rover.pyz
+          echo "PASS: OTA signature verified"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: rover-results
+          path: results/
+          if-no-files-found: warn

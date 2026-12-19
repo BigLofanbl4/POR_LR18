@@ -1,0 +1,61 @@
+#VRML_SIM R2025a utf8
+WorldInfo {
+  basicTimeStep 16
+  coordinateSystem "ENU"
+  randomSeed 42
+}
+Viewpoint {
+  position 0.5 0 2.5
+  orientation 1 0 0 0
+}
+Solid {
+  translation 0.5 0 -0.025
+  children [ Shape { geometry Box { size 3 2 0.05 } } ]
+  boundingObject Box { size 3 2 0.05 }
+}
+Robot {
+  translation 0 0 0.041
+  supervisor TRUE
+  controller "drive"
+  children [
+    Shape { geometry Box { size 0.20 0.12 0.055 } }
+    HingeJoint {
+      jointParameters HingeJointParameters {
+        anchor 0 0.08 0
+        axis 0 1 0
+      }
+      device [ RotationalMotor { name "left" maxVelocity 8 maxTorque 1 } ]
+      endPoint Solid {
+        translation 0 0.08 0
+        rotation 1 0 0 1.57079633
+        name "left wheel"
+        children [ Shape { geometry Cylinder { height 0.025 radius 0.04 } } ]
+        boundingObject Cylinder { height 0.025 radius 0.04 }
+        physics Physics { density -1 mass 0.06 }
+      }
+    }
+    HingeJoint {
+      jointParameters HingeJointParameters {
+        anchor 0 -0.08 0
+        axis 0 1 0
+      }
+      device [ RotationalMotor { name "right" maxVelocity 8 maxTorque 1 } ]
+      endPoint Solid {
+        translation 0 -0.08 0
+        rotation 1 0 0 1.57079633
+        name "right wheel"
+        children [ Shape { geometry Cylinder { height 0.025 radius 0.04 } } ]
+        boundingObject Cylinder { height 0.025 radius 0.04 }
+        physics Physics { density -1 mass 0.06 }
+      }
+    }
+  ]
+  boundingObject Group {
+    children [
+      Box { size 0.20 0.12 0.055 }
+      Pose { translation 0.085 0 -0.029 children [ Sphere { radius 0.01 } ] }
+      Pose { translation -0.085 0 -0.029 children [ Sphere { radius 0.01 } ] }
+    ]
+  }
+  physics Physics { density -1 mass 0.45 centerOfMass [ 0 0 -0.02 ] }
+}
